@@ -145,17 +145,13 @@ def download(urls, out_dir):
 
 ---
 
-## 8. 一键复现（使用下载器脚本）
+## 8. 一键复现
+
+正式链路已改为推模式，见 `SKILL.md`：
 
 ```bash
-cd /AstrBot/data/niacg_catalog
-# 搜索 → 拿到 pid 后：
-python3 scripts/niacg_downloader/niacg_album_downloader.py \
-    --set "名字:classid:pid" \
-    --out 输出目录
-# 例：拉 Rikachan 的 Yae Miko（COS 板 55627）
-python3 scripts/niacg_downloader/niacg_album_downloader.py \
-    --set "Rikachan_YaeMiko:1:55627" --out /tmp/niacg_test
+# 须在 astrbot 容器内运行；输出 manifest(JSON)，图片落在 tmp/{id}/
+python3 /AstrBot/data/skills/niacg_catalog/scripts/niacg_catalog/push_album.py --count 1
 ```
 
-脚本输出即验货摘要：`主图=52 下载OK=52 FAIL=0 目录张数=52`。
+上文 §3–§6 的手工请求仅用于排查站点结构变化。

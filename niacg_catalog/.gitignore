@@ -13,13 +13,6 @@ catalog/*.db.bak*
 # ---- 推送链路临时下载目录（发完即清）----
 tmp/
 
-# ---- 图集源图 & PDF 预览（体积大 / 可重建）----
-photos/
-pdf/
-
-# ---- 降级导出物 / 抓取日志（均可再生）----
-catalog/exports/
-catalog/logs/
 
 # ---- Python 缓存 ----
 __pycache__/

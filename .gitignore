@@ -19,11 +19,5 @@ niacg_catalog/catalog/*.db.bak*
 niacg_catalog/tmp/
 # 本项目 config.json 无密钥，需入库（覆盖上方全局忽略）
 !niacg_catalog/config.json
-# 图集源图 & 预览 PDF（体积大 / 可重建）
-niacg_catalog/photos/
-niacg_catalog/pdf/
-# 降级导出物 / 抓取日志
-niacg_catalog/catalog/exports/
-niacg_catalog/catalog/logs/
 # Python 缓存
 niacg_catalog/__pycache__/
