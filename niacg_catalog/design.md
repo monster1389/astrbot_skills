@@ -14,7 +14,7 @@ push_album.py --count N
   ├─ 每套：collect_urls（阅读页）→ download_album（整套下到 tmp/{id}/，缺图即报错）
   └─ stdout 输出 manifest(JSON)
 LLM：逐 chunk merge_send_images → 全部成功后 push_album.py --done ID...
---done：写 pushed_at、清空 tmp/
+--done：写 pushed_at、删这些套在 tmp/ 下的目录
 ```
 
 ## 3. 状态机

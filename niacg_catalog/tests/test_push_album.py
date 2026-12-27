@@ -6,7 +6,7 @@ import pytest
 
 from migrate import init_db
 from push_album import (card_title, chunk_paths, clear_dir, mark_pushed, parse_args,
-                        select_unpushed)
+                        remove_album_dirs, select_unpushed)
 
 
 def _conn(tmp_path) -> sqlite3.Connection:
@@ -77,6 +77,15 @@ def test_clear_dir_empties_and_recreates(tmp_path):
     assert d.is_dir() and list(d.iterdir()) == []
     clear_dir(tmp_path / "fresh")  # 目录不存在也能建
     assert (tmp_path / "fresh").is_dir()
+
+
+def test_remove_album_dirs_only_removes_given_ids(tmp_path):
+    for i in (1, 2):
+        (tmp_path / str(i)).mkdir()
+        (tmp_path / str(i) / "001.jpg").write_bytes(b"x")
+    remove_album_dirs(tmp_path, [1, 99])  # 99 不存在也不报错
+    assert not (tmp_path / "1").exists()
+    assert (tmp_path / "2" / "001.jpg").exists()
 
 
 def test_parse_args_count_over_max_exits():

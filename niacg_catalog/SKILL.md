@@ -17,14 +17,14 @@ description: niacg COS 套图推送：每次推 N 套（默认 1，最新优先�
 | 用法 | 作用 |
 |---|---|
 | `push_album.py --count N` | 增量同步列表页 → 挑 N 套未推送的（id 降序）→ 整套下载到 `tmp/` → stdout 输出 manifest JSON |
-| `push_album.py --done ID [ID...]` | 标记这些套已推送，并清空 `tmp/`（**没发成功不要调**） |
+| `push_album.py --done ID [ID...]` | 标记这些套已推送，并删除它们在 `tmp/` 下的目录（**没发成功不要调**） |
 
 manifest：`{"albums":[{"album_id","title","model","spicy","chunks":[[图片绝对路径…],…]}]}`，每个 chunk ≤ 40 张，`title` 已是卡片标题。
 
 ## 编排步骤（LLM）
 1. 运行 `push_album.py --count N`，读 stdout 的 manifest。
 2. 对每套的每个 chunk 依次调用 `merge_send_images`：`image_paths=chunk`，`force_merge=true`，`title=该套 title`；一套有多个 chunk 时标题加后缀 `（1/3）`、`（2/3）`……
-3. 一套的**所有** chunk 都发送成功后，调 `push_album.py --done {album_id}`（多套可一次传多个 id）。
+3. 一套的**所有** chunk 都发送成功后，立即调 `push_album.py --done {album_id}`（多套时每套发完就标记，中途失败不会让已发的套重复推送）。
 4. 简短告知用户发了哪几套（标题）。
 
 > 首次运行会补抓历史列表页（约 1 分钟），属正常。
@@ -35,7 +35,7 @@ manifest：`{"albums":[{"album_id","title","model","spicy","chunks":[[图片绝�
 
 ## 定时任务（由用户自行创建，示例 `future_task` 备注）
 ```
-每天 HH:MM 执行：运行 niacg_catalog 的 push_album.py --count 1，按 SKILL.md 把输出的套图用 merge_send_images 逐卡片发给我，全部发成功后 --done 标记。失败只告诉我原因，不要自行修复。
+每天 HH:MM 执行：运行 niacg_catalog 的 push_album.py --count 5，按 SKILL.md 把输出的 5 套图用 merge_send_images 逐卡片发给我，每套的所有卡片发成功后立即 --done 该套。失败只告诉我原因，不要自行修复。
 ```
 
 ## 网络

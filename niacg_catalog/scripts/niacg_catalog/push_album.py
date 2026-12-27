@@ -3,7 +3,7 @@
 
 用法：
   push_album.py [--count N]   同步增量 → 挑 N 套未推送的 → 整套下到 tmp/ → stdout 输出 manifest(JSON)
-  push_album.py --done ID...  把这些套标记已推送，并清空 tmp/（没发成功就不要调用）
+  push_album.py --done ID...  把这些套标记已推送，并删掉它们在 tmp/ 下的目录（没发成功就不要调用）
 
 任何一步失败都非零退出并在 stderr 写明原因，无兜底。
 """
@@ -67,6 +67,12 @@ def clear_dir(path: Path) -> None:
     path.mkdir(parents=True)
 
 
+def remove_album_dirs(tmp_dir: Path, album_ids: list[int]) -> None:
+    """只删这些套在 tmp_dir 下的目录（其余套的图还没发，不能动）。"""
+    for album_id in album_ids:
+        shutil.rmtree(tmp_dir / str(album_id), ignore_errors=True)
+
+
 def mark_pushed(conn: sqlite3.Connection, album_ids: list[int]) -> None:
     """把这些套标记为已推送（写入 pushed_at）。
 
@@ -128,7 +134,7 @@ def main(argv: list[str]) -> int:
     try:
         if args.done:
             mark_pushed(conn, args.done)
-            clear_dir(TMP_DIR)
+            remove_album_dirs(TMP_DIR, args.done)
             return 0
         clear_dir(TMP_DIR)  # 清上次崩溃的残留
         print(json.dumps(build_manifest(conn, config, args.count, TMP_DIR), ensure_ascii=False))
