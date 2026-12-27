@@ -2,11 +2,18 @@
 """bt4g 磁力搜索 —— 走 RSS 接口，绕过 Cloudflare。
 
 用法:
-    python3 magnet.py 关键词 [条数]
+    python3 magnet.py 关键词 [条数]           # 默认写入 txt，stdout 只打印路径
+    python3 magnet.py 关键词 [条数] --stdout   # 直接把 magnet 打到 stdout
+    python3 magnet.py 关键词 [条数] --out 路径 # 指定输出文件
 
 示例:
-    python3 magnet.py 蘿莉 15
     python3 magnet.py ubuntu 5
+    python3 magnet.py 前拍 12
+    python3 magnet.py 蘿莉 15 --stdout
+
+输出:
+    默认写入 /tmp/magnet_<关键词>_<条数>.txt，一行一条 magnet，
+    空行分隔；stdout 只输出该文件路径，不打印内容。
 
 代理:
     默认走宿主机代理 http://172.17.0.1:7890（本容器无默认路由，必须走）。
@@ -15,6 +22,7 @@
 
 注意:
     简中关键词常被站点过滤返回空结果，换繁体或英文即可。
+    退出码 2 表示无结果，3 表示请求失败。
 """
 import os
 import re
@@ -54,13 +62,37 @@ def parse(text):
     return out
 
 
+def safe_name(keyword):
+    """把关键词压成可用作文件名的片段。"""
+    cleaned = re.sub(r"[^\w\u4e00-\u9fff-]", "_", keyword)
+    return (cleaned[:40] or "result").strip("_") or "result"
+
+
 def main():
-    if len(sys.argv) < 2:
+    argv = sys.argv[1:]
+    if not argv:
         print(__doc__.strip())
         return 1
 
-    keyword = sys.argv[1]
-    limit = int(sys.argv[2]) if len(sys.argv) > 2 else 15
+    # 解析 --out 路径
+    out_path = None
+    if "--out" in argv:
+        idx = argv.index("--out")
+        if idx + 1 >= len(argv):
+            print("--out 需要一个路径参数", file=sys.stderr)
+            return 1
+        out_path = argv[idx + 1]
+        argv = argv[:idx] + argv[idx + 2:]
+
+    to_stdout = "--stdout" in argv
+    positional = [a for a in argv if not a.startswith("-")]
+
+    if not positional:
+        print(__doc__.strip())
+        return 1
+
+    keyword = positional[0]
+    limit = int(positional[1]) if len(positional) > 1 and positional[1].isdigit() else 15
 
     try:
         results = parse(fetch(keyword))[:limit]
@@ -72,8 +104,17 @@ def main():
         print("无结果。简体中文常被过滤，换繁体或英文再试。", file=sys.stderr)
         return 2
 
-    for i, (infohash, magnet) in enumerate(results, 1):
-        print(f"{i:02d}  {magnet}")
+    if to_stdout:
+        for i, (infohash, magnet) in enumerate(results, 1):
+            print(f"{i:02d}  {magnet}")
+        return 0
+
+    path = out_path or f"/tmp/magnet_{safe_name(keyword)}_{len(results)}.txt"
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n\n".join(magnet for _, magnet in results))
+        f.write("\n")
+
+    print(path)
     return 0
 
 
