@@ -26,8 +26,6 @@ from sync_metadata import sync_board
 CHUNK_SIZE = 40  # 单张合并转发卡片的图片上限
 TMP_DIR = PROJECT_ROOT / "tmp"
 DB_PATH = PROJECT_ROOT / "catalog" / "niacg.db"
-PHOTOS_DIR = PROJECT_ROOT / "photos"  # 仅供 sync_metadata 的模特白名单扫描
-UNCLASSIFIED = "未分类"
 
 
 def chunk_paths(paths: list[str], size: int = CHUNK_SIZE) -> list[list[str]]:
@@ -36,7 +34,7 @@ def chunk_paths(paths: list[str], size: int = CHUNK_SIZE) -> list[list[str]]:
 
 
 def select_unpushed(conn: sqlite3.Connection, boards: list[int], count: int) -> list[dict]:
-    """挑未推送的套：板块在 boards 内、pushed_at 为空且旧版未看过（pdfed=0），id 降序（最新优先）。
+    """挑未推送的套：板块在 boards 内、pushed_at 为空，id 降序（最新优先）。
 
     Args:
         conn: 主库连接。
@@ -44,21 +42,19 @@ def select_unpushed(conn: sqlite3.Connection, boards: list[int], count: int) -> 
         count: 要挑的套数。
 
     Returns:
-        每套 {album_id, classid, title, model, spicy}。
+        每套 {album_id, classid, title, spicy}。
     """
     marks = ",".join("?" * len(boards))
     rows = conn.execute(
-        f"SELECT id, classid, title, model, spicy FROM albums "
-        f"WHERE pushed_at IS NULL AND pdfed = 0 AND classid IN ({marks}) "
-        f"ORDER BY id DESC LIMIT ?",
+        f"SELECT id, classid, title, spicy FROM albums "
+        f"WHERE pushed_at IS NULL AND classid IN ({marks}) ORDER BY id DESC LIMIT ?",
         [*boards, count]).fetchall()
-    return [dict(zip(("album_id", "classid", "title", "model", "spicy"), r)) for r in rows]
+    return [dict(zip(("album_id", "classid", "title", "spicy"), r)) for r in rows]
 
 
-def card_title(title: str, model: str, spicy: str) -> str:
-    """合并转发卡片标题：`{套名} | {模特} | {荤素}`；模特未识别时省略该段。"""
-    parts = [title] if model == UNCLASSIFIED else [title, model]
-    return " | ".join([*parts, spicy])
+def card_title(title: str, spicy: str) -> str:
+    """合并转发卡片标题：`{套名} | {荤素}`。"""
+    return f"{title} | {spicy}"
 
 
 def clear_dir(path: Path) -> None:
@@ -96,7 +92,7 @@ def build_manifest(conn: sqlite3.Connection, config: dict, count: int, tmp_dir: 
         RuntimeError: 没有可推送的套。
     """
     for classid in config["boards"]:
-        sync_board(conn, classid, str(PHOTOS_DIR))
+        sync_board(conn, classid)
     albums = select_unpushed(conn, config["boards"], count)
     if not albums:
         raise RuntimeError("没有未推送的套")
@@ -106,8 +102,7 @@ def build_manifest(conn: sqlite3.Connection, config: dict, count: int, tmp_dir: 
         paths = download_album(urls, tmp_dir / str(a["album_id"]))
         items.append({
             "album_id": a["album_id"],
-            "title": card_title(a["title"], a["model"], a["spicy"]),
-            "model": a["model"],
+            "title": card_title(a["title"], a["spicy"]),
             "spicy": a["spicy"],
             "chunks": chunk_paths([str(p) for p in paths]),
         })
@@ -118,7 +113,7 @@ def parse_args(argv: list[str], max_count: int) -> argparse.Namespace:
     """解析命令行；--count 超过 max_count 直接报错。"""
     ap = argparse.ArgumentParser(description="niacg 套图推送（同步→挑选→下载到 tmp/ / 标记已推）")
     ap.add_argument("--count", type=int, default=1, help=f"本次推几套（上限 {max_count}）")
-    ap.add_argument("--done", type=int, nargs="+", metavar="ID", help="标记这些套已推送并清空 tmp/")
+    ap.add_argument("--done", type=int, nargs="+", metavar="ID", help="标记这些套已推送并删除它们在 tmp/ 下的目录")
     args = ap.parse_args(argv)
     if args.count < 1 or args.count > max_count:
         ap.error(f"--count 必须在 1~{max_count} 之间")

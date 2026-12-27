@@ -13,19 +13,18 @@ def _conn(tmp_path) -> sqlite3.Connection:
     return init_db(str(tmp_path / "t.db"))
 
 
-def _add(conn, album_id, classid=1, pdfed=0, pushed_at=None, model="未分类", spicy="素"):
+def _add(conn, album_id, classid=1, pushed_at=None, spicy="素"):
     conn.execute(
-        "INSERT INTO albums (id,classid,title,model,spicy,pdfed,pushed_at) VALUES (?,?,?,?,?,?,?)",
-        (album_id, classid, f"t{album_id}", model, spicy, pdfed, pushed_at))
+        "INSERT INTO albums (id,classid,title,spicy,pushed_at) VALUES (?,?,?,?,?)",
+        (album_id, classid, f"t{album_id}", spicy, pushed_at))
     conn.commit()
 
 
-def test_select_unpushed_newest_first_and_excludes_seen(tmp_path):
+def test_select_unpushed_newest_first_and_excludes_pushed(tmp_path):
     conn = _conn(tmp_path)
     _add(conn, 10)
     _add(conn, 30)
-    _add(conn, 20, pdfed=1)                       # 旧版看过：视为已推
-    _add(conn, 40, pushed_at="2026-01-01 00:00:00")  # 新版已推
+    _add(conn, 40, pushed_at="2026-01-01 00:00:00")  # 已推
     _add(conn, 50, classid=3)                     # 未启用板块
     assert [a["album_id"] for a in select_unpushed(conn, [1], 5)] == [30, 10]
     assert [a["album_id"] for a in select_unpushed(conn, [1], 1)] == [30]
@@ -47,9 +46,8 @@ def test_chunk_paths_splits_by_size_keeping_order():
     assert chunk_paths([], 40) == []
 
 
-def test_card_title_omits_unknown_model():
-    assert card_title("A - B", "未分类", "荤") == "A - B | 荤"
-    assert card_title("B", "Luniie", "擦边") == "B | Luniie | 擦边"
+def test_card_title_joins_title_and_spicy():
+    assert card_title("A - B", "荤") == "A - B | 荤"
 
 
 def test_mark_pushed_sets_timestamp_only_for_given_ids(tmp_path):

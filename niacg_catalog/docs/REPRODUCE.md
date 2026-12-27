@@ -27,7 +27,7 @@
 ```python
 import httpx, re
 
-PROXY = "http://172.17.0.1:7901"          # 手工复现用；正式链路由 net.http_get 按 config.json 轮换 7901/7902/7903（专用端口，不受全局代理切换影响）
+PROXY = "http://172.17.0.1:7901"          # 手工复现用；正式链路由 net.http_get 按 config.json 依次尝试 7901（iKuuu 香港）/7902（赔钱机场新加坡）（专用端口，不受全局代理切换影响）
 # httpx 用 proxy= 单字符串，同时作用于 http/https
 REF   = "https://www.niacg.com/"           # 全链路 Referer
 UA    = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
@@ -140,8 +140,9 @@ def download(urls, out_dir):
    - 实测样本：55627(2024/05)→`datu`；86671(2025/04)、109565(2025/12)、135518(2026/06)→`hen`
 2. **Referer 必须指向 niacg.com**，否则图床拒服（403）。
 3. **推荐位杂图污染**：旧脚本 `pull_all.py` 曾把相关推荐位杂图当主图（仙仙桃 41P 混入 3 张），本链路用「只匹配 boom/tu 主图路径」规避。
-4. **代理必需**：容器内直连超时，走 `config.json` 里的专用代理端口（`172.17.0.1:7901/7902/7903`）。UA 必须是完整 Chrome UA（短 UA 会 403）。
+4. **代理必需**：容器内直连超时，走 `config.json` 里的专用代理端口（`172.17.0.1:7901/7902`）。UA 必须是完整 Chrome UA（短 UA 会 403）。
 5. **列表页 ≠ 详情页**：`/listinfo-1-{page}.html` 是 COS 板分页（0~279，60 套/页，全板约 1.67 万套），`/moehome-1-{id}.html` 是详情页；`/moehome-1-1.html` 这种"列表页"写法不存在（返回"此信息不存在"）。
+6. **换代理节点**：节点会随订阅变化，专用端口只是 mihomo 里「listener → 隐藏 select 组（`filter` 按节点名匹配）」。换点步骤：备份 `~/.config/mihomo/config.yaml` → 在 niacg 注释块里临时加候选组与 listener（如 79xx）→ 逐个端口实测：`listinfo-1-1.html` 与一套阅读页必须 200（**机房/AWS 类出口常被站点 403**，图床不拦），再测 12 张图的单张延迟 → 把胜出的节点名写进正式组 `filter`、删临时块 → `mihomo -t -d ~/.config/mihomo -f config.yaml` 校验后 `PUT /configs?force=true` 热重载。**改 listener 名字会因新旧同时抢端口而绑定失败（需再重载一次），只改 `filter` 不会。** 已测结论（2026-12）：iKuuu 香港 Z03 最快（约 0.4s/张）；赔钱机场仅「新加坡 hy2 专线」「美国08-0.1倍」能过站点（约 1s/张），日本节点页面 403，HKT(hy2) TLS 握手失败。图床响应带 `x-ratelimit-limit/remaining`（服务端并发余量），可据此观察而无需真去撞限速。
 
 ---
 

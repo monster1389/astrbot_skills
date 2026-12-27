@@ -10,23 +10,20 @@
 push_album.py --count N
   ├─ 清空 tmp/（上次崩溃残留）
   ├─ sync_board：从最新页逐页拉列表元数据，某页首个 id 已在库即停（板块见 config.json boards）
-  ├─ select_unpushed：pushed_at IS NULL AND pdfed=0，id 降序，取 N
+  ├─ select_unpushed：pushed_at IS NULL，id 降序，取 N
   ├─ 每套：collect_urls（阅读页）→ download_album（整套下到 tmp/{id}/，缺图即报错）
   └─ stdout 输出 manifest(JSON)
 LLM：逐 chunk merge_send_images → 全部成功后 push_album.py --done ID...
 --done：写 pushed_at、删这些套在 tmp/ 下的目录
 ```
 
-## 3. 状态机
-| 字段 | 含义 |
-|---|---|
-| `pushed_at` | 已推送时间；空 = 未推送 |
-| `pdfed` | 旧版「看过」遗留；=1 视为已推送，不再写 |
-| `pulled` | 旧版「整套归档」遗留，不再使用 |
+## 3. 数据库
+`albums(id, classid, title, spicy, pushed_at)`，每个 id 一套图；`pushed_at` 空 = 未推送，非空 = 已推送时间。旧版的完整库（含 tags / 模特 / 预览 / `pdfed` 等）原样存放在 `catalog/archive/niacg_legacy.db`（gitignore，不参与任何逻辑）。
 
 ## 4. 网络
 - 唯一出口 `net.http_get`：完整 Chrome UA + `Referer: https://www.niacg.com/`（短 UA 会 403）。
-- 代理：`config.json` 的 `proxy_host` + `proxy_ports`，对应宿主机 mihomo 的 niacg 专用 listener（各指向一个隐藏 select 组，固定一个节点过滤规则）。403 / 传输错误换下一端口，共 2 轮，用尽抛 `ProxyExhaustedError`。
+- 代理：`config.json` 的 `proxy_host` + `proxy_ports`（两个端口，依次尝试）：7901 = iKuuu 香港（默认），7902 = 赔钱机场新加坡 hy2（兜底）；各对应宿主机 mihomo 的一个 niacg 专用 listener → 隐藏 select 组，固定一个节点过滤规则。403 / 传输错误换下一端口，共 2 轮，用尽抛 `ProxyExhaustedError`。
+- 单套内 12 线程并发下载（`album_images.download_album`），套与套之间串行；图床有 `x-ratelimit-*` 响应头（服务端并发余量约 5500），实测 4~16 线程均无 403/429。
 - 与全局代理组完全独立，用户切全局节点不影响本技能。
 
 ## 5. 配置 `config.json`

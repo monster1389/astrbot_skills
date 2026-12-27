@@ -19,7 +19,7 @@ description: niacg COS 套图推送：每次推 N 套（默认 1，最新优先�
 | `push_album.py --count N` | 增量同步列表页 → 挑 N 套未推送的（id 降序）→ 整套下载到 `tmp/` → stdout 输出 manifest JSON |
 | `push_album.py --done ID [ID...]` | 标记这些套已推送，并删除它们在 `tmp/` 下的目录（**没发成功不要调**） |
 
-manifest：`{"albums":[{"album_id","title","model","spicy","chunks":[[图片绝对路径…],…]}]}`，每个 chunk ≤ 40 张，`title` 已是卡片标题。
+manifest：`{"albums":[{"album_id","title","spicy","chunks":[[图片绝对路径…],…]}]}`，每个 chunk ≤ 40 张，`title` 已是卡片标题。
 
 ## 编排步骤（LLM）
 1. 运行 `push_album.py --count N`，读 stdout 的 manifest。
@@ -42,4 +42,4 @@ manifest：`{"albums":[{"album_id","title","model","spicy","chunks":[[图片绝�
 所有出网经 `scripts/niacg_catalog/net.py`：走 `config.json` 里的专用代理端口（宿主机 mihomo 的 niacg 专用 listener，与全局代理切换无关），403/超时自动换下一个端口，全部用尽才报错。
 
 ## 状态
-`albums.pushed_at`：非空 = 已推送。旧版「看过」（`pdfed=1`）视为已推送。
+`albums.pushed_at`：非空 = 已推送。

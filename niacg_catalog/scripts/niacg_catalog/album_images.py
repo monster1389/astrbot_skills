@@ -66,7 +66,7 @@ def _download_one(url: str, out_dir: Path, index: int, get: Get) -> Path:
     return path
 
 
-def download_album(urls: list[str], out_dir: Path, concurrency: int = 4,
+def download_album(urls: list[str], out_dir: Path, concurrency: int = 12,
                    get: Get = http_get) -> list[Path]:
     """并发下载整套，按 URL 顺序返回写入路径；有任何一张失败即报错。
 
