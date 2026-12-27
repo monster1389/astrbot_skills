@@ -41,6 +41,7 @@ def test_albums_schema_matches_design(tmp_path):
         "pdfed":     ("INTEGER", 0, "0"),
         "pulled":    ("INTEGER", 0, "0"),
         "updated_at":("TEXT",    0, None),
+        "pushed_at": ("TEXT",    0, None),
     }
     assert set(cols.keys()) == set(expected.keys()), f"列不一致: {set(cols.keys())^set(expected.keys())}"
     for col, (typ, notnull, default) in expected.items():
@@ -55,6 +56,21 @@ def test_pk_is_id(tmp_path):
     pk = conn.execute("PRAGMA table_info('albums')").fetchall()
     pk_cols = [r[1] for r in pk if r[5] > 0]
     assert pk_cols == ["id"], f"主键应为 id，实为 {pk_cols}"
+    conn.close()
+
+
+def test_init_db_adds_pushed_at_to_legacy_db_idempotently(tmp_path):
+    """老库（无 pushed_at）打开后补列、数据保留；重复打开不报错。"""
+    db = tmp_path / "legacy.db"
+    legacy = sqlite3.connect(db)
+    legacy.execute("CREATE TABLE albums (id INTEGER PRIMARY KEY, title TEXT, "
+                   "pdfed INTEGER NOT NULL DEFAULT 0, pulled INTEGER NOT NULL DEFAULT 0)")
+    legacy.execute("INSERT INTO albums (id,title) VALUES (7,'old')")
+    legacy.commit()
+    legacy.close()
+    init_db(str(db)).close()
+    conn = init_db(str(db))
+    assert conn.execute("SELECT title,pushed_at FROM albums WHERE id=7").fetchone() == ("old", None)
     conn.close()
 
 

@@ -22,35 +22,23 @@ CREATE TABLE IF NOT EXISTS albums (
     preview_urls TEXT,                  -- 缩略图 URL JSON 列表（详情页 slthh 补全）
     date        TEXT,                   -- 发布日期（详情页 datePublished）
     spicy       TEXT,                       -- 荤/擦边/素/未分类
-    pdfed       INTEGER NOT NULL DEFAULT 0, -- 0=未看过 / 1=拼过预览 PDF
-    pulled      INTEGER NOT NULL DEFAULT 0, -- 0=未拉整套 / 1=已拉整套归档
-    updated_at  TEXT
-);
-
-CREATE TABLE IF NOT EXISTS preview_batch (
-    batch_id    TEXT NOT NULL,              -- 预览批次标识（时间戳 YYYYMMDD_HHMM）
-    seq         INTEGER NOT NULL,           -- 批内序号（1..限 60）
-    album_id    INTEGER NOT NULL,           -- 指向 albums.id（站内套图 id，路由到下载）
-    title       TEXT,                       -- 该套标题（展示/确认用）
-    model       TEXT,                       -- 该套模特（展示/确认用）
-    PRIMARY KEY (batch_id, seq)
+    pdfed       INTEGER NOT NULL DEFAULT 0, -- 0=未看过 / 1=旧版拼过预览 PDF（遗留，推送链路只读：视为已推）
+    pulled      INTEGER NOT NULL DEFAULT 0, -- 遗留：旧版已拉整套归档
+    updated_at  TEXT,
+    pushed_at   TEXT                        -- NULL=未推送 / 推送成功时间
 );
 """
 
 
-def _migrate_preview_batch_pid(conn: sqlite3.Connection) -> None:
-    """把历史 preview_batch 表的 `pid` 列重命名为 `album_id`（SQLite 3.25+ 支持 RENAME COLUMN）。
-
-    仅做 schema 对齐、不触碰数据。幂等：仅当存在 `pid` 列且不存在 `album_id` 列时执行，
-    重复调用安全（已迁过则跳过，新库本就用 album_id 也不会误改）。
-    """
-    cols = {r[1] for r in conn.execute("PRAGMA table_info('preview_batch')")}
-    if "pid" in cols and "album_id" not in cols:
-        conn.execute("ALTER TABLE preview_batch RENAME COLUMN pid TO album_id")
+def _migrate_pushed_at(conn: sqlite3.Connection) -> None:
+    """给历史 albums 表补 `pushed_at` 列（幂等：已有则跳过）。"""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info('albums')")}
+    if "pushed_at" not in cols:
+        conn.execute("ALTER TABLE albums ADD COLUMN pushed_at TEXT")
 
 
 def init_db(db_path: str) -> sqlite3.Connection:
-    """创建/打开主库并确保 `albums`、`preview_batch` 表存在，对齐历史命名。
+    """创建/打开主库并确保 `albums` 表存在且含 `pushed_at` 列。
 
     Args:
         db_path: SQLite 数据库文件路径。
@@ -62,11 +50,7 @@ def init_db(db_path: str) -> sqlite3.Connection:
         sqlite3.Error: 建表/迁移失败时抛出。
     """
     conn = sqlite3.connect(db_path)
-    for stmt in SCHEMA.split(";"):
-        stmt = stmt.strip()
-        if stmt:
-            conn.execute(stmt)
-    conn.commit()
-    _migrate_preview_batch_pid(conn)
+    conn.execute(SCHEMA)
+    _migrate_pushed_at(conn)
     conn.commit()
     return conn

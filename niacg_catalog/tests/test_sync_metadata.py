@@ -84,8 +84,8 @@ def test_parse_list_page_fields_from_real_card():
     assert a.classid == 1
 
 
-def test_parse_list_page_date_left_empty_for_detail_enrich():
-    """date 列表页阶段留空，交由详情页 enrich_from_detail 补全。"""
+def test_parse_list_page_date_left_empty():
+    """date 列表页阶段留空（推送链路不需要）。"""
     from sync_metadata import parse_list_page
     albums = parse_list_page(PAGE, classid=1, whitelist=set())
     a = albums[0]
@@ -125,101 +125,6 @@ def test_parse_list_page_preview_urls_default_cover():
     albums = parse_list_page(PAGE, classid=1, whitelist=set())
     a = albums[0]
     assert a.preview_urls == a.cover_url, f"preview_urls 初值应=封面 URL，实为 {a.preview_urls}"
-
-
-# ---------------- S5：详情页补全（enrich_from_detail） ----------------
-
-DETAIL_149343 = (FIXTURES_DIR / "detail_149343.html").read_text(encoding="utf-8")
-DETAIL_730 = (FIXTURES_DIR / "detail_730.html").read_text(encoding="utf-8")
-
-
-def test_enrich_from_detail_returns_date_pages_previews_tags():
-    from sync_metadata import enrich_from_detail
-    d = enrich_from_detail(DETAIL_730)
-    assert set(d.keys()) >= {"date", "pages", "preview_urls", "tags"}
-
-
-def test_enrich_from_detail_date_from_datepublished():
-    """date 来自详情页 datePublished（上架日期），非封面时间戳。"""
-    from sync_metadata import enrich_from_detail
-    d = enrich_from_detail(DETAIL_730)
-    assert d["date"] == "2022-06-08"   # 旧套上架日期实测值
-    d2 = enrich_from_detail(DETAIL_149343)
-    assert d2["date"] == "2026-08-26"  # 新套上架日期实测值
-
-
-def test_enrich_from_detail_pages_from_pagecount():
-    """pages 来自详情页「页数」字段。"""
-    from sync_metadata import enrich_from_detail
-    d = enrich_from_detail(DETAIL_730)
-    assert d["pages"] == 22
-
-
-def test_enrich_from_detail_preview_urls_uses_cover_planA():
-    """方案A：preview_urls 恒用列表页封面 cover_url，详情页 enrich 不回填。"""
-    from sync_metadata import enrich_from_detail
-    d = enrich_from_detail(DETAIL_730)
-    # enrich 不再抓缩略图（slthh 是推荐位、hen/d_file 是原图），preview_urls 置空由列表页封面承担
-    assert d["preview_urls"] == "", "方案A下详情页不回填 preview_urls（恒用列表页封面）"
-    assert "slthh" not in d["preview_urls"], "不应含推荐位 slthh"
-    assert "hen" not in d["preview_urls"] and "d/file" not in d["preview_urls"], "不应含原图"
-
-
-def test_enrich_from_detail_date_pages_tags_still_work():
-    """方案A仍保留 date/pages/tags 补全能力（详情页照常补这三样）。"""
-    from sync_metadata import enrich_from_detail
-    d = enrich_from_detail(DETAIL_730)
-    assert d["date"] == "2022-06-08"
-    assert d["pages"] == 22
-    assert d["tags"] != ""
-
-
-def test_enrich_from_detail_tags_from_detail_page():
-    """tags 来自详情页（比列表页更全）。"""
-    from sync_metadata import enrich_from_detail
-    d = enrich_from_detail(DETAIL_730)
-    assert "绝区零" in d["tags"] or d["tags"] != ""
-
-
-# ---------------- S6：sync 编排（注入 fake 抓取，不打真实网络） ----------------
-
-def test_sync_injects_list_and_detail(monkeypatch, tmp_path):
-    """sync 用注入的 f_list/f_detail 跑通「列表→详情→增量→落库」闭环，不打网络。
-
-    fake 详情页按 pid 返回对应 fixture，验证「每套拿到自己的详情页数据」。
-    """
-    from sync_metadata import sync_meta, enrich_pending
-    from migrate import init_db
-
-    conn = init_db(str(tmp_path / "t.db"))
-    # fake 详情页：按 pid 映射到真实 fixture
-    detail_map = {
-        149343: (FIXTURES_DIR / "detail_149343.html").read_text(encoding="utf-8"),
-        730: (FIXTURES_DIR / "detail_730.html").read_text(encoding="utf-8"),
-    }
-
-    def fake_detail(pid):
-        # 若 sample_page 里的 pid 不在 map，回退用 730 的（保证不崩）
-        return detail_map.get(pid, detail_map[730])
-
-    # 两段式：① sync_meta 只拉列表页入库（date 留空）→ ② enrich_pending 懒补
-    n = sync_meta(conn, page=0, photos_dir="",
-                  f_list=lambda page: PAGE, f_detail=fake_detail)
-
-    cnt = conn.execute("SELECT COUNT(*) FROM albums").fetchone()[0]
-    assert cnt >= 1, "应至少写入 1 条"
-    # ① 阶段：sync_meta 不补 date
-    row0 = conn.execute("SELECT date FROM albums WHERE id=149343").fetchone()
-    assert row0[0] == "", f"sync_meta 不应补 date，实为 {row0[0]}"
-
-    # ② 阶段：enrich_pending 并发补 date/pages/tags
-    pids = [r[0] for r in conn.execute("SELECT id FROM albums")]
-    enrich_pending(conn, pids, f_detail=fake_detail, concurrency=4)
-    row = conn.execute(
-        "SELECT date,pages,preview_urls,tags FROM albums WHERE id=149343").fetchone()
-    assert row is not None, "149343 应已落库"
-    assert row[0] == "2026-08-26", f"149343 date 应补齐为 2026-08-26，实为 {row[0]}"
-    assert row[1] == 22, f"149343 pages 应补齐为 22，实为 {row[1]}"
 
 
 # ---------------- S3：select_new ----------------

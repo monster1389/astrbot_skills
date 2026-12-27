@@ -7,29 +7,25 @@
 from __future__ import annotations
 
 import re
-import json
+import os
+import sys
 import sqlite3
 import datetime
-import urllib.parse
 from dataclasses import dataclass, asdict
 
+from net import REF, http_get
 from spicy import classify_str
 
 # ---------------- 常量 ----------------
 
 LIST_RE = re.compile(
     r'<div class="col-xs-6 col-sm-4 col-md-3 col-lg-3 list-col col-xl-2">(.*?)(?=<div class="col-xs-6 col-sm-4 col-md-3 col-lg-3 list-col col-xl-2">|$)', re.S)
-HREF_RE = re.compile(r'/moehome-1-(\d+)\.html')
+HREF_RE = re.compile(r'/moehome-\d+-(\d+)\.html')
 TITLE_RE = re.compile(r'title="([^"]+)"')
 COVER_RE = re.compile(r'data-src="([^"]+)"')
 TAG_RE = re.compile(r'class="tag">([^<]+)<')
 TS_RE = re.compile(r'/(\d{10})/')  # 封面 URL 里的 unix 秒时间戳
 UNCLASSIFIED = "未分类"
-
-# 详情页字段正则
-DP_DATE_RE = re.compile(r'datePublished"\s+content="([\d-]+)"')   # 上架日期
-DP_PAGES_RE = re.compile(r'页数\s*[：:]\s*([0-9]+)')               # 张数
-DP_TAG_RE = re.compile(r'/search/photos\?search_query=([^"&]+)')   # 详情页 tag
 
 
 # ---------------- 领域模型 ----------------
@@ -163,42 +159,6 @@ def parse_list_page(html: str, classid: int = 1, whitelist: set[str] | None = No
     return [_parse_album(b, classid, whitelist) for b in blocks]
 
 
-# ---------------- S4：详情页补全 ----------------
-
-def enrich_from_detail(detail_html: str) -> dict:
-    """从详情页 HTML 补全一套图的 date/pages/preview_urls/tags。
-
-    一次详情页请求即可拿齐这些字段（拍板口径）。字段来源：
-    - date: datePublished（上架日期）
-    - pages: 「页数」字段
-    - preview_urls: 该套专属缩略图 URL 列表（方案B，hen/d_file 路径 + date 归属判定，排除推荐位）
-    - tags: 详情页 tag 链接（URL 解码后逗号分隔）
-
-    Args:
-        detail_html: moehome-{pid}.html 的完整 HTML 文本。
-
-    Returns:
-        dict，含 date/pages/preview_urls/tags 键；字段缺失时 date/pages 置空/None，
-        preview_urls 置空串，tags 用空串占位（不一刀切报错，因部分详情页个别字段缺失）。
-    """
-    dm = DP_DATE_RE.search(detail_html)
-    pm = DP_PAGES_RE.search(detail_html)
-    date = dm.group(1) if dm else ""
-    # 方案A：preview_urls 恒用列表页封面 cover_url（列表页补时已设），详情页不回填。
-    # 详情页不再抓缩略图（slthh 是推荐位、hen/d_file 是原图，都不适合当预览）。
-    # tags：去重 + 单次 URL 解码（%E5%85%A8%E5%BD%A9 → 全彩）
-    tags = ",".join(dict.fromkeys(
-        urllib.parse.unquote(t) for t in DP_TAG_RE.findall(detail_html)))
-
-    pages = int(pm.group(1)) if pm else None
-    return {
-        "date": date,
-        "pages": pages,
-        "preview_urls": "",
-        "tags": tags,
-    }
-
-
 # ---------------- S3：增量停止 ----------------
 
 def select_new(albums: list[Album], existing_pids: set[int]) -> list[Album]:
@@ -263,17 +223,7 @@ def upsert_albums(conn: sqlite3.Connection, albums: list[Album]) -> int:
 
 # ---------------- S6：网络层与编排（沾 IO，活体验证） ----------------
 
-import os
-import httpx
-
-PROXY = os.environ.get("NIACG_PROXY", "http://172.17.0.1:7890")
-REF = "https://www.niacg.com/"
-UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-      "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
-HTTP_H = {"User-Agent": UA, "Referer": REF}
-
-LIST_PAGE_URL = "listinfo-1-{page}.html"      # COS 板分页（0 起=最新）
-DETAIL_PAGE_URL = "moehome-1-{pid}.html"      # 详情页
+LIST_PAGE_URL = "listinfo-{classid}-{page}.html"      # 板块分页（0 起=最新）
 
 
 def list_whitelist(photos_dir: str) -> set[str]:
@@ -291,202 +241,69 @@ def list_whitelist(photos_dir: str) -> set[str]:
             if os.path.isdir(os.path.join(photos_dir, d)) and d != UNCLASSIFIED}
 
 
-def _get(url: str, timeout: int = 25, retries: int = 3) -> str:
-    """发 GET 请求，带代理与 Referer；网络抖动时有限重试。
-
-    Args:
-        url: 目标 URL。
-        timeout: 单次请求超时秒数。
-        retries: 失败重试次数（网络层容错，非吞异常）。
-
-    Returns:
-        响应的 HTML 文本。
-
-    Raises:
-        httpx.HTTPError: 重试耗尽仍失败时抛出。
-    """
-    import time as _time
-    last = None
-    for _ in range(retries):
-        try:
-            r = httpx.get(url, proxy=PROXY, headers=HTTP_H, timeout=timeout)
-            r.raise_for_status()
-            return r.text
-        except Exception as e:
-            last = e
-            _time.sleep(1.0)
-    raise last if last else RuntimeError("请求失败")
-
-
-def fetch_list_page(page: int) -> str:
-    """拉取第 page 页的列表页 HTML（0 起=最新）。"""
-    return _get(REF + LIST_PAGE_URL.format(page=page))
-
-
-def fetch_detail(pid: int) -> str:
-    """拉取 pid 的详情页 HTML。"""
-    return _get(REF + DETAIL_PAGE_URL.format(pid=pid))
+def fetch_list_page(page: int, classid: int = 1) -> str:
+    """拉取板块 classid 第 page 页的列表页 HTML（0 起=最新）。"""
+    return http_get(REF + LIST_PAGE_URL.format(classid=classid, page=page)).text
 
 
 def sync_meta(conn: sqlite3.Connection, page: int, photos_dir: str,
-              f_list: object = None, f_detail: object = None) -> int:
+              classid: int = 1, f_list: object = None) -> int:
     """执行一次「纯列表页 + 增量落库」同步，**不碰详情页**。
 
-    2026-08-30 拍板：全量建库不做详情页补全（每套一次请求，全量约 18,000 次 → 9h）。
-    date/pages/tags 留空，交由预览时 `enrich_pending` 懒补（真正要预览那批才补）。
+    date/pages 留空：推送链路不需要它们，只靠列表页的 id/标题/tag/封面。
 
     Args:
         conn: 已初始化的 SQLite 连接（需已建 albums 表）。
         page: 要同步的列表页号（0 起=最新）。
         photos_dir: photos/ 根目录（用于动态白名单）。
+        classid: 板块号（1=COS）。
         f_list: 可选，列表页抓取函数（默认为 fetch_list_page），测试注入用。
-        f_detail: 保留签名但此处不使用（仅为接口一致性；懒补走 enrich_pending）。
 
     Returns:
         新入库的记录数。
 
     Raises:
-        httpx.HTTPError: 抓取失败时抛出。
+        RuntimeError: 抓取失败时抛出（见 net.http_get）。
     """
-    f_list = f_list or fetch_list_page
+    f_list = f_list or (lambda p: fetch_list_page(p, classid))
 
     whitelist = list_whitelist(photos_dir)
-    albums = parse_list_page(f_list(page), classid=1, whitelist=whitelist)
+    albums = parse_list_page(f_list(page), classid=classid, whitelist=whitelist)
 
     # 增量筛选 + 落库（date/pages 留空，preview_urls 用列表页封面）
     existing = {r[0] for r in conn.execute("SELECT id FROM albums")}
     new = select_new(albums, existing)
     if not new:
-        print(f"  [sync_meta] page {page} 无新增（首个 pid 已在库中，撞停）")
+        print(f"  [sync_meta] board {classid} page {page} 无新增（首个 pid 已在库中或页为空，撞停）",
+              file=sys.stderr)
         return 0
     n = upsert_albums(conn, new)
-    print(f"  [sync_meta] page {page}: 解析{len(albums)}套 / 新增{len(new)}套 落库{n}行（未补详情页）")
+    print(f"  [sync_meta] board {classid} page {page}: 解析{len(albums)}套 / 新增{len(new)}套 落库{n}行",
+          file=sys.stderr)
     return n
 
 
-def enrich_pending(conn: sqlite3.Connection, pids: list[int],
-                   f_detail: object = None, concurrency: int = 4) -> int:
-    """对指定 pids 并发进详情页补全 date/pages/tags 并回写库（懒补）。
+def sync_board(conn: sqlite3.Connection, classid: int, photos_dir: str,
+               f_list: object = None) -> int:
+    """从最新页起逐页增量同步一个板块，某页无新增即停（更老页已在库）。
 
-    供预览 PDF 场景调用：sync_meta 只入库基础元数据，拼预览前对真正要预览那批补全。
-
-    Args:
-        conn: 已初始化的 SQLite 连接。
-        pids: 要补全的 pid 列表。
-        f_detail: 可选，详情页抓取函数（默认为 fetch_detail），测试注入用。
-        concurrency: 并发线程数，默认 4。
-
-    Returns:
-        成功补全并回写的记录数（某 pid 库中不存在时跳过，不计入）。
-
-    Raises:
-        httpx.HTTPError: 抓取失败时抛出（f_detail 内部处理）。
-    """
-    if not pids:
-        return 0
-    f_detail = f_detail or fetch_detail
-
-    # 先查库中已存在的 pid，缺失的跳过（容忍点名库外套）
-    marks = ",".join("?" * len(pids))
-    existing = {r[0] for r in conn.execute(f"SELECT id FROM albums WHERE id IN ({marks})", pids)}
-    targets = [pid for pid in pids if pid in existing]
-    if not targets:
-        print("  [enrich_pending] 无库中存在 pid，跳过")
-        return 0
-
-    def _work(pid: int) -> tuple[int, dict]:
-        detail_html = f_detail(pid)
-        return pid, enrich_from_detail(detail_html)
-
-    results = {}
-    import concurrent.futures as cf
-    with cf.ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
-        for pid, enriched in ex.map(_work, targets):
-            results[pid] = enriched
-
-    n = 0
-    for pid, en in results.items():
-        conn.execute(
-            "UPDATE albums SET date=?, pages=?, tags=? WHERE id=?",
-            (en["date"], en["pages"], en["tags"], pid))
-        n += 1
-    conn.commit()
-    print(f"  [enrich_pending] 补全 {n} 套详情页字段")
-    return n
-
-
-def sync(conn: sqlite3.Connection, page: int, photos_dir: str, max_detail: int | None = None,
-         f_list: object = None, f_detail: object = None) -> int:
-    """兼容入口：等价于 sync_meta（2026-08-30 起全量建库不再补详情页）。
-
-    保留是为了不破坏旧 CLI 调用与旧测试 import；行为 = 纯列表页同步。
-    """
-    return sync_meta(conn, page, photos_dir, f_list=f_list, f_detail=f_detail)
-
-
-def sync_multi(conn: sqlite3.Connection, start_page: int, pages: int, photos_dir: str,
-               concurrency: int = 4, f_list: object = None) -> int:
-    """并发抓取 start_page 起共 pages 页列表页，按序增量落库（撞已有 pid 即停）。
-
-    全量建库走此入口：每一页 60 套，并发抓取多页 HTML 后按 page 顺序 parse+落库。
-    「撞到库中已有 pid 即停」逻辑按页序生效——某页无新增即 stop（更老页也已在库）。
+    首次追平一个落后很久的库会翻多页；日常只翻 1 页。
 
     Args:
         conn: 已初始化的 SQLite 连接。
-        start_page: 起始列表页号（0 起=最新）。
-        pages: 要抓取的页数（含 start_page）。
+        classid: 板块号（1=COS）。
         photos_dir: photos/ 根目录（白名单）。
-        concurrency: 并发线程数，默认 4。
-        f_list: 可选，列表页抓取函数（默认为 fetch_list_page），测试注入用。
+        f_list: 可选，列表页抓取函数 f(page)->html，测试注入用。
 
     Returns:
-        总入库记录数。
+        该板块总入库记录数。
     """
-    f_list = f_list or fetch_list_page
-    page_nums = list(range(start_page, start_page + pages))
-
-    htmls: dict[int, str] = {}
-    if concurrency > 1:
-        import concurrent.futures as cf
-        with cf.ThreadPoolExecutor(max_workers=concurrency) as ex:
-            for p, h in zip(page_nums, ex.map(f_list, page_nums)):
-                htmls[p] = h
-    else:
-        for p in page_nums:
-            htmls[p] = f_list(p)
-
     total = 0
-    for p in page_nums:
-        n = sync_meta(conn, p, photos_dir,
-                      f_list=lambda page, html=htmls[p]: html)
-        total += n
+    page = 0
+    while True:
+        n = sync_meta(conn, page, photos_dir, classid=classid, f_list=f_list)
         if n == 0:
-            print(f"  [sync_multi] page {p} 无新增，撞停止")
-            break
-    return total
-
-
-if __name__ == "__main__":
-    import argparse
-    import sys as _sys
-    # 保证同目录 migrate 可被 import（CLI 直接运行时）
-    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-    ap = argparse.ArgumentParser(description="niacg COS 列表页增量同步元数据")
-    ap.add_argument("--page", type=int, default=0, help="起始列表页号（0 起=最新）")
-    ap.add_argument("--pages", type=int, default=1,
-                    help="抓取页数（含 start_page，全量约 300 页）")
-    ap.add_argument("--concurrency", type=int, default=4,
-                    help="并发抓取线程数")
-    ap.add_argument("--db", default="/AstrBot/data/skills/niacg_catalog/catalog/niacg.db",
-                    help="SQLite 主库路径")
-    ap.add_argument("--photos", default="/AstrBot/data/skills/niacg_catalog/photos",
-                    help="photos/ 根目录")
-    args = ap.parse_args()
-
-    os.makedirs(os.path.dirname(args.db), exist_ok=True)
-    from migrate import init_db
-    conn = init_db(args.db)
-    n = sync_multi(conn, args.page, args.pages, args.photos, args.concurrency)
-    print(f"完成，共入库 {n} 条。")
+            return total
+        total += n
+        page += 1
 

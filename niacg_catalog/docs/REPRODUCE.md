@@ -27,7 +27,7 @@
 ```python
 import httpx, re
 
-PROXY = "http://172.17.0.1:7890"          # 容器内代理，可环境变量覆盖
+PROXY = "http://172.17.0.1:7901"          # 手工复现用；正式链路由 net.http_get 按 config.json 轮换 7901/7902/7903（专用端口，不受全局代理切换影响）
 # httpx 用 proxy= 单字符串，同时作用于 http/https
 REF   = "https://www.niacg.com/"           # 全链路 Referer
 UA    = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
@@ -140,7 +140,7 @@ def download(urls, out_dir):
    - 实测样本：55627(2024/05)→`datu`；86671(2025/04)、109565(2025/12)、135518(2026/06)→`hen`
 2. **Referer 必须指向 niacg.com**，否则图床拒服（403）。
 3. **推荐位杂图污染**：旧脚本 `pull_all.py` 曾把相关推荐位杂图当主图（仙仙桃 41P 混入 3 张），本链路用「只匹配 boom/tu 主图路径」规避。
-4. **代理必需**：容器内直连超时，走 `http://172.17.0.1:7890`。
+4. **代理必需**：容器内直连超时，走 `config.json` 里的专用代理端口（`172.17.0.1:7901/7902/7903`）。UA 必须是完整 Chrome UA（短 UA 会 403）。
 5. **列表页 ≠ 详情页**：`/listinfo-1-{page}.html` 是 COS 板分页（0~279，60 套/页，全板约 1.67 万套），`/moehome-1-{id}.html` 是详情页；`/moehome-1-1.html` 这种"列表页"写法不存在（返回"此信息不存在"）。
 
 ---

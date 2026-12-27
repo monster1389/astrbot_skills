@@ -13,6 +13,12 @@ niacg_catalog/*.sqlite3
 niacg_catalog/catalog/*.db
 niacg_catalog/catalog/*.sqlite
 niacg_catalog/catalog/*.sqlite3
+# 数据库备份
+niacg_catalog/catalog/*.db.bak*
+# 推送链路临时下载目录（发完即清）
+niacg_catalog/tmp/
+# 本项目 config.json 无密钥，需入库（覆盖上方全局忽略）
+!niacg_catalog/config.json
 # 图集源图 & 预览 PDF（体积大 / 可重建）
 niacg_catalog/photos/
 niacg_catalog/pdf/
